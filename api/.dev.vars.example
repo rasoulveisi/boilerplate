@@ -1,0 +1,9 @@
+# Local development secrets — DO NOT COMMIT
+# Copy this file to .dev.vars and fill in your values.
+
+AUTH_JWT_SECRET=change-me-at-least-32-chars-long-secret
+
+# Google OAuth2 credentials (https://console.cloud.google.com/apis/credentials)
+GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_OAUTH_CLIENT_SECRET=
+GOOGLE_OAUTH_REDIRECT_URI=http://localhost:4200/auth/callback/google

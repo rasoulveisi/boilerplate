@@ -1,0 +1,66 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cf-boilerplate-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Non-secret vars (safe to commit)
+  "vars": {
+    "APP_ENV": "local",
+    "CORS_ORIGIN": "http://localhost:4200,http://localhost:8787"
+  },
+
+  // Local D1 database (used by `wrangler dev`)
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cf_boilerplate_local",
+      "database_id": "local-d1-development-id",
+      "migrations_dir": "src/db/migrations"
+    }
+  ],
+
+  "env": {
+    // Dev environment — replace database_id after running `wrangler d1 create cf-boilerplate-dev`
+    "dev": {
+      "name": "cf-boilerplate-api-dev",
+      "vars": {
+        "APP_ENV": "dev",
+        "CORS_ORIGIN": "https://dev.cf-boilerplate.pages.dev,http://localhost:4200"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cf_boilerplate_dev",
+          "database_id": "9f4a3d80-c7ec-46c8-ab67-ae5e3f8bb8af",
+          "migrations_dir": "src/db/migrations"
+        }
+      ]
+    },
+
+    // Production environment — replace database_id after running `wrangler d1 create cf-boilerplate-prod`
+    "production": {
+      "name": "cf-boilerplate-api",
+      "routes": [
+        {
+          "pattern": "boilerplate.otconnect.ir",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "APP_ENV": "production",
+        "CORS_ORIGIN": "https://cf-boilerplate-web-cl5.pages.dev,http://localhost:4200",
+        "GOOGLE_OAUTH_REDIRECT_URI": "http://localhost:4200/auth/callback/google"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cf_boilerplate_prod",
+          "database_id": "ff4d7fad-a3f3-4dfe-8496-8b7025ee1ffe",
+          "migrations_dir": "src/db/migrations"
+        }
+      ]
+    }
+  }
+}
