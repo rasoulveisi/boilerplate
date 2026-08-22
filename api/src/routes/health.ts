@@ -1,17 +1,16 @@
-import { Hono } from 'hono';
-import type { WorkerBindings } from '../env';
+import { Router } from 'express';
 
-export function createHealthRoutes() {
-  const app = new Hono<{ Bindings: WorkerBindings }>();
+export function createHealthRoutes(): Router {
+  const router = Router();
 
-  app.get('/health', (c) => {
-    return c.json({
+  router.get('/health', (_req, res) => {
+    res.json({
       ok: true,
       service: 'cf-boilerplate-api',
-      env: c.env.APP_ENV,
+      env: process.env.APP_ENV || 'local',
       ts: new Date().toISOString(),
     });
   });
 
-  return app;
+  return router;
 }

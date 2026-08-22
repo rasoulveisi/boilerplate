@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Router, type Request as ExpressRequest, type Response as ExpressResponse } from 'express';
 import { z } from 'zod';
 import { isAuthError, AuthError } from '../auth/errors';
 import { getAuthKeyConfig } from '../auth/keys';
@@ -16,9 +16,9 @@ import {
   type ResolvedUser,
 } from '../auth/sessions';
 import { signAccessToken } from '../auth/tokens';
-import { createDb } from '../db/client';
+import { getDb, type DbClient } from '../db/client';
 import { authCredentials, users } from '../db/schema';
-import type { WorkerBindings } from '../env';
+import { getWorkerBindings, type WorkerBindings } from '../env';
 
 const GOOGLE_AUTHORIZATION_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
@@ -27,7 +27,7 @@ const GOOGLE_OAUTH_SCOPE = 'openid email profile';
 
 // Dummy hash for constant-time login rejection (prevents user enumeration timing)
 const DUMMY_PASSWORD_HASH =
-  'pbkdf2$600000$AAAAAAAAAAAAAAAAAAAAAA==$2ffAJAWDOjK7twSNwuk4ViIEALV8TIAHNuZwB+zAsDo=';
+  'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$2ffAJAWDOjK7twSNwuk4ViIEALV8TIAHNuZwB+zAsDo=';
 
 const registerSchema = z.object({
   email: z.string().email(),
@@ -49,121 +49,164 @@ const oauthExchangeSchema = z.object({
   state: z.string().min(1),
 });
 
-export function createAuthRoutes() {
-  const app = new Hono<{ Bindings: WorkerBindings }>();
+export function createAuthRoutes(): Router {
+  const router = Router();
 
   // ── Register ──────────────────────────────────────────────────────────────
-  app.post('/auth/register', async (c) => {
-    const rl = checkAuthRateLimit(c.req.raw, 'auth:register');
-    if (rl.limited) {
-      return c.json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } }, 429, {
-        'retry-after': String(rl.retryAfter),
-      });
-    }
-
-    let body: unknown;
-    try { body = await c.req.json(); } catch {
-      return c.json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } }, 400);
-    }
-    const parsed = registerSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: { code: 'invalid_request', message: parsed.error.message } }, 400);
-    }
-
-    if (!isStrongPassword(parsed.data.password)) {
-      return c.json({ error: { code: 'password_too_weak', message: 'Password must be at least 8 characters and include a letter and a number.' } }, 400);
-    }
-
-    const email = normalizeEmail(parsed.data.email);
-    const db = createDb(c.env.DB);
-
-    const existing = await getUserByEmail(db, email);
-    if (existing) {
-      return c.json({ error: { code: 'email_taken', message: 'Email is already registered.' } }, 409);
-    }
-
-    const now = new Date().toISOString();
-    const userId = crypto.randomUUID();
-    const displayName = parsed.data.displayName ?? null;
-    const passwordHash = await hashPassword(parsed.data.password);
-
+  router.post('/auth/register', async (req, res, next) => {
     try {
-      await db.batch([
-        db.insert(users).values({ id: userId, email, displayName, createdAt: now, updatedAt: now }),
-        db.insert(authCredentials).values({ id: crypto.randomUUID(), userId, passwordHash, createdAt: now, updatedAt: now }),
-      ]);
-    } catch (err) {
-      if (isUniqueConstraintError(err)) {
-        return c.json({ error: { code: 'email_taken', message: 'Email is already registered.' } }, 409);
+      const rl = checkAuthRateLimit(headerGetter(req), 'auth:register');
+      if (rl.limited) {
+        return res
+          .status(429)
+          .set('retry-after', String(rl.retryAfter))
+          .json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } });
       }
-      throw err;
-    }
 
-    const user: ResolvedUser = { userId, email, roles: ['user'], displayName };
-    const envelope = await issueTokenEnvelope(db, c.env, user, c.req.raw);
-    return c.json(envelope, 201);
+      const body: unknown = req.body;
+      if (body === undefined) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } });
+      }
+      const parsed = registerSchema.safeParse(body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: parsed.error.message } });
+      }
+
+      if (!isStrongPassword(parsed.data.password)) {
+        return res.status(400).json({
+          error: {
+            code: 'password_too_weak',
+            message: 'Password must be at least 8 characters and include a letter and a number.',
+          },
+        });
+      }
+
+      const email = normalizeEmail(parsed.data.email);
+      const db = getDb();
+
+      const existing = await getUserByEmail(db, email);
+      if (existing) {
+        return res
+          .status(409)
+          .json({ error: { code: 'email_taken', message: 'Email is already registered.' } });
+      }
+
+      const now = new Date().toISOString();
+      const userId = crypto.randomUUID();
+      const displayName = parsed.data.displayName ?? null;
+      const passwordHash = await hashPassword(parsed.data.password);
+
+      try {
+        await db.transaction(async (tx) => {
+          await tx
+            .insert(users)
+            .values({ id: userId, email, displayName, createdAt: now, updatedAt: now });
+          await tx
+            .insert(authCredentials)
+            .values({ id: crypto.randomUUID(), userId, passwordHash, createdAt: now, updatedAt: now });
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          return res
+            .status(409)
+            .json({ error: { code: 'email_taken', message: 'Email is already registered.' } });
+        }
+        throw err;
+      }
+
+      const env = getWorkerBindings();
+      const user: ResolvedUser = { userId, email, roles: ['user'], displayName };
+      const envelope = await issueTokenEnvelope(db, env, user, req);
+      return res.status(201).json(envelope);
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // ── Login ─────────────────────────────────────────────────────────────────
-  app.post('/auth/login', async (c) => {
-    const rl = checkAuthRateLimit(c.req.raw, 'auth:login');
-    if (rl.limited) {
-      return c.json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } }, 429, {
-        'retry-after': String(rl.retryAfter),
-      });
-    }
+  router.post('/auth/login', async (req, res, next) => {
+    try {
+      const rl = checkAuthRateLimit(headerGetter(req), 'auth:login');
+      if (rl.limited) {
+        return res
+          .status(429)
+          .set('retry-after', String(rl.retryAfter))
+          .json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } });
+      }
 
-    let body: unknown;
-    try { body = await c.req.json(); } catch {
-      return c.json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } }, 400);
-    }
-    const parsed = loginSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: { code: 'invalid_request', message: parsed.error.message } }, 400);
-    }
+      const body: unknown = req.body;
+      if (body === undefined) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } });
+      }
+      const parsed = loginSchema.safeParse(body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: parsed.error.message } });
+      }
 
-    const db = createDb(c.env.DB);
-    const user = await getUserByEmail(db, normalizeEmail(parsed.data.email));
-    if (!user) {
-      // Constant-time rejection to prevent user enumeration
-      await verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH);
-      return c.json({ error: { code: 'invalid_credentials', message: 'Invalid email or password.' } }, 401);
-    }
+      const db = getDb();
+      const user = await getUserByEmail(db, normalizeEmail(parsed.data.email));
+      if (!user) {
+        // Constant-time rejection to prevent user enumeration
+        await verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH);
+        return res
+          .status(401)
+          .json({ error: { code: 'invalid_credentials', message: 'Invalid email or password.' } });
+      }
 
-    const storedHash = await getCredentialHashForUser(db, user.userId);
-    if (!(await verifyPassword(parsed.data.password, storedHash ?? DUMMY_PASSWORD_HASH))) {
-      return c.json({ error: { code: 'invalid_credentials', message: 'Invalid email or password.' } }, 401);
-    }
+      const storedHash = await getCredentialHashForUser(db, user.userId);
+      if (!(await verifyPassword(parsed.data.password, storedHash ?? DUMMY_PASSWORD_HASH))) {
+        return res
+          .status(401)
+          .json({ error: { code: 'invalid_credentials', message: 'Invalid email or password.' } });
+      }
 
-    return c.json(await issueTokenEnvelope(db, c.env, user, c.req.raw));
+      const env = getWorkerBindings();
+      return res.json(await issueTokenEnvelope(db, env, user, req));
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // ── Refresh ───────────────────────────────────────────────────────────────
-  app.post('/auth/refresh', async (c) => {
-    const rl = checkAuthRateLimit(c.req.raw, 'auth:refresh');
-    if (rl.limited) {
-      return c.json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } }, 429, {
-        'retry-after': String(rl.retryAfter),
-      });
-    }
-
-    let body: unknown;
-    try { body = await c.req.json(); } catch {
-      return c.json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } }, 400);
-    }
-    const parsed = refreshSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: { code: 'invalid_request', message: 'refreshToken is required.' } }, 400);
-    }
-
-    const db = createDb(c.env.DB);
+  router.post('/auth/refresh', async (req, res, next) => {
     try {
-      const config = getAuthKeyConfig(c.env);
+      const rl = checkAuthRateLimit(headerGetter(req), 'auth:refresh');
+      if (rl.limited) {
+        return res
+          .status(429)
+          .set('retry-after', String(rl.retryAfter))
+          .json({ error: { code: 'rate_limited', message: 'Too many attempts. Retry shortly.' } });
+      }
+
+      const body: unknown = req.body;
+      if (body === undefined) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } });
+      }
+      const parsed = refreshSchema.safeParse(body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'refreshToken is required.' } });
+      }
+
+      const db = getDb();
+      const env = getWorkerBindings();
+      const config = getAuthKeyConfig(env);
       const rotated = await rotateSession(
         db,
         {
           refreshToken: parsed.data.refreshToken,
-          userAgent: c.req.header('user-agent') ?? null,
+          userAgent: headerValue(req, 'user-agent') ?? null,
           ipHash: null,
         },
         config,
@@ -173,7 +216,7 @@ export function createAuthRoutes() {
         { userId: rotated.user.userId, email: rotated.user.email, roles: rotated.user.roles },
         rotated.sessionId,
       );
-      return c.json({
+      return res.json({
         accessToken: access.token,
         refreshToken: rotated.refreshToken,
         sessionId: rotated.sessionId,
@@ -181,128 +224,157 @@ export function createAuthRoutes() {
         user: toAuthenticatedUser(rotated.user),
       });
     } catch (err) {
-      if (isAuthError(err)) return authErrorResponse(c, err);
-      throw err;
+      if (isAuthError(err)) return authErrorResponse(res, err);
+      return next(err);
     }
   });
 
   // ── Logout ────────────────────────────────────────────────────────────────
-  app.post('/auth/logout', async (c) => {
-    const sessionId = c.get('authSessionId');
-    if (!sessionId) {
-      return c.json({ error: { code: 'unauthorized', message: 'Missing authenticated session.' } }, 401);
+  router.post('/auth/logout', async (req, res, next) => {
+    try {
+      const sessionId = req.authSessionId;
+      if (!sessionId) {
+        return res
+          .status(401)
+          .json({ error: { code: 'unauthorized', message: 'Missing authenticated session.' } });
+      }
+      const db = getDb();
+      await revokeSession(db, sessionId);
+      return res.json({ success: true });
+    } catch (err) {
+      return next(err);
     }
-    const db = createDb(c.env.DB);
-    await revokeSession(db, sessionId);
-    return c.json({ success: true });
   });
 
   // ── Get current user ──────────────────────────────────────────────────────
-  app.get('/auth/me', (c) => {
-    const user = c.get('user' as never);
+  router.get('/auth/me', (req, res) => {
+    const user = req.user;
     if (!user) {
-      return c.json({ error: { code: 'unauthorized', message: 'Missing authenticated user.' } }, 401);
+      return res
+        .status(401)
+        .json({ error: { code: 'unauthorized', message: 'Missing authenticated user.' } });
     }
-    return c.json({ user });
+    return res.json({ user });
   });
 
   // ── Google OAuth: start (returns authorization URL) ───────────────────────
-  app.get('/auth/google/start', async (c) => {
-    const config = getGoogleOAuthConfig(c.env);
-    if (!config) {
-      return c.json({ error: { code: 'invalid_request', message: 'Google OAuth is not configured.' } }, 501);
+  router.get('/auth/google/start', async (req, res, next) => {
+    try {
+      const env = getWorkerBindings();
+      const config = getGoogleOAuthConfig(env);
+      if (!config) {
+        return res
+          .status(501)
+          .json({ error: { code: 'invalid_request', message: 'Google OAuth is not configured.' } });
+      }
+
+      const returnTo = resolveOAuthReturnTo(req, env);
+      if (!returnTo) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'OAuth return URL is not allowed.' } });
+      }
+
+      const state = await createOAuthState(env, returnTo);
+      const authorizationUrl = new URL(GOOGLE_AUTHORIZATION_ENDPOINT);
+      authorizationUrl.searchParams.set('client_id', config.clientId);
+      authorizationUrl.searchParams.set('redirect_uri', config.redirectUri);
+      authorizationUrl.searchParams.set('response_type', 'code');
+      authorizationUrl.searchParams.set('scope', GOOGLE_OAUTH_SCOPE);
+      authorizationUrl.searchParams.set('state', state);
+      authorizationUrl.searchParams.set('access_type', 'offline');
+      authorizationUrl.searchParams.set('prompt', 'select_account');
+
+      return res.json({ authorizationUrl: authorizationUrl.toString(), state });
+    } catch (err) {
+      return next(err);
     }
-
-    const returnTo = resolveOAuthReturnTo(c.req.raw, c.env);
-    if (!returnTo) {
-      return c.json({ error: { code: 'invalid_request', message: 'OAuth return URL is not allowed.' } }, 400);
-    }
-
-    const state = await createOAuthState(c.env, returnTo);
-    const authorizationUrl = new URL(GOOGLE_AUTHORIZATION_ENDPOINT);
-    authorizationUrl.searchParams.set('client_id', config.clientId);
-    authorizationUrl.searchParams.set('redirect_uri', config.redirectUri);
-    authorizationUrl.searchParams.set('response_type', 'code');
-    authorizationUrl.searchParams.set('scope', GOOGLE_OAUTH_SCOPE);
-    authorizationUrl.searchParams.set('state', state);
-    authorizationUrl.searchParams.set('access_type', 'offline');
-    authorizationUrl.searchParams.set('prompt', 'select_account');
-
-    return c.json({ authorizationUrl: authorizationUrl.toString(), state });
   });
 
   // ── Google OAuth: callback (redirects back to frontend with code+state) ───
-  app.get('/auth/google/callback', async (c) => {
-    const code = c.req.query('code');
-    const state = c.req.query('state');
+  router.get('/auth/google/callback', async (req, res, next) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : undefined;
+    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
     if (!code || !state) {
-      return c.json({ error: { code: 'invalid_request', message: 'OAuth callback is missing code or state.' } }, 400);
+      return res.status(400).json({
+        error: { code: 'invalid_request', message: 'OAuth callback is missing code or state.' },
+      });
     }
 
     try {
-      const parsedState = await verifyOAuthState(c.env, state);
+      const env = getWorkerBindings();
+      const parsedState = await verifyOAuthState(env, state);
       const target = new URL(parsedState.returnTo);
       target.searchParams.set('code', code);
       target.searchParams.set('state', state);
-      return c.redirect(target.toString(), 302);
+      return res.redirect(302, target.toString());
     } catch (err) {
-      if (isAuthError(err)) return authErrorResponse(c, err);
-      throw err;
+      if (isAuthError(err)) return authErrorResponse(res, err);
+      return next(err);
     }
   });
 
   // ── Google OAuth: exchange (frontend calls this with code+state) ──────────
-  app.post('/auth/oauth/exchange', async (c) => {
-    let body: unknown;
-    try { body = await c.req.json(); } catch {
-      return c.json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } }, 400);
-    }
-    const parsed = oauthExchangeSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json({ error: { code: 'invalid_request', message: parsed.error.message } }, 400);
-    }
-
-    const config = getGoogleOAuthConfig(c.env);
-    if (!config) {
-      return c.json({ error: { code: 'invalid_request', message: 'Google OAuth is not configured.' } }, 501);
-    }
-
-    const db = createDb(c.env.DB);
-
+  router.post('/auth/oauth/exchange', async (req, res, next) => {
     try {
-      await verifyOAuthState(c.env, parsed.data.state);
+      const body: unknown = req.body;
+      if (body === undefined) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: 'Request body must be JSON.' } });
+      }
+      const parsed = oauthExchangeSchema.safeParse(body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ error: { code: 'invalid_request', message: parsed.error.message } });
+      }
+
+      const env = getWorkerBindings();
+      const config = getGoogleOAuthConfig(env);
+      if (!config) {
+        return res
+          .status(501)
+          .json({ error: { code: 'invalid_request', message: 'Google OAuth is not configured.' } });
+      }
+
+      const db = getDb();
+
+      await verifyOAuthState(env, parsed.data.state);
       const googleTokens = await exchangeGoogleAuthorizationCode(config, parsed.data.code);
       const googleUser = await fetchGoogleUserInfo(googleTokens.accessToken);
       const now = new Date().toISOString();
-      const user = await upsertOAuthUser(db, {
-        provider: 'google',
-        providerUserId: googleUser.sub,
-        email: normalizeEmail(googleUser.email),
-        displayName: googleUser.name,
-      }, now);
-      return c.json(await issueTokenEnvelope(db, c.env, user, c.req.raw));
+      const user = await upsertOAuthUser(
+        db,
+        {
+          provider: 'google',
+          providerUserId: googleUser.sub,
+          email: normalizeEmail(googleUser.email),
+          displayName: googleUser.name,
+        },
+        now,
+      );
+      return res.json(await issueTokenEnvelope(db, env, user, req));
     } catch (err) {
-      if (isAuthError(err)) return authErrorResponse(c, err);
-      throw err;
+      if (isAuthError(err)) return authErrorResponse(res, err);
+      return next(err);
     }
   });
 
-  return app;
+  return router;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-type DbClient = ReturnType<typeof createDb>;
 
 async function issueTokenEnvelope(
   db: DbClient,
   env: WorkerBindings,
   user: ResolvedUser,
-  request: Request,
+  req: ExpressRequest,
 ) {
   const config = getAuthKeyConfig(env);
   const session = await createSession(db, user.userId, config, {
-    userAgent: request.headers.get('user-agent') ?? null,
+    userAgent: headerValue(req, 'user-agent') ?? null,
     ipHash: null,
   });
   const access = await signAccessToken(
@@ -319,16 +391,34 @@ async function issueTokenEnvelope(
   };
 }
 
+/** Adapts Express request headers to a Headers-like `get()` interface. */
+function headerGetter(req: ExpressRequest): { get(name: string): string | undefined } {
+  return { get: (name: string) => headerValue(req, name) };
+}
+
+function headerValue(req: ExpressRequest, name: string): string | undefined {
+  const value = req.headers[name.toLowerCase()];
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value[0];
+  return undefined;
+}
+
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
 function isUniqueConstraintError(err: unknown): boolean {
-  return err instanceof Error && err.message.toLowerCase().includes('unique constraint failed');
+  if (!(err instanceof Error)) return false;
+  const message = err.message.toLowerCase();
+  return (
+    message.includes('unique constraint failed') || // sqlite wording
+    message.includes('duplicate key') || // postgres: duplicate key value violates unique constraint
+    message.includes('unique constraint')
+  );
 }
 
-function authErrorResponse(c: { json: (data: unknown, status: number) => Response }, err: AuthError) {
-  return c.json({ error: { code: err.code, message: err.message } }, err.statusCode);
+function authErrorResponse(res: ExpressResponse, err: AuthError): ExpressResponse {
+  return res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
 }
 
 interface GoogleOAuthConfig {
@@ -351,10 +441,13 @@ interface OAuthStatePayload {
   exp: number;
 }
 
-function resolveOAuthReturnTo(request: Request, env: WorkerBindings): string | null {
-  const url = new URL(request.url);
+function resolveOAuthReturnTo(req: ExpressRequest, env: WorkerBindings): string | null {
+  const host = headerValue(req, 'host');
+  if (!host) return null;
+  const rawUrl = req.originalUrl || req.url || '/';
+  const url = new URL(`${req.protocol}://${host}${rawUrl}`);
   const requested = url.searchParams.get('returnTo');
-  const origin = request.headers.get('origin');
+  const origin = headerValue(req, 'origin');
   const fallback = origin ? `${origin.replace(/\/$/, '')}/auth/callback/google` : null;
   const candidate = requested || fallback;
   if (!candidate) return null;

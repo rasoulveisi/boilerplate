@@ -4,7 +4,7 @@
   "pages_build_output_dir": "dist/cf-boilerplate-web/browser",
   "vars": {
     "NG_APP_ENV": "development",
-    "NG_APP_API_BASE_URL": "http://localhost:8787/api/v1"
+    "NG_APP_API_BASE_URL": "http://localhost:8080/api/v1"
   },
   "env": {
     "production": {

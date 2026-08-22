@@ -5,13 +5,12 @@
   "type": "module",
   "packageManager": "pnpm@9.15.0",
   "scripts": {
-    "dev": "wrangler dev --port 8787",
+    "dev": "wrangler dev --port 8080",
     "build": "tsc --noEmit",
     "deploy:dev": "wrangler deploy --env dev",
     "deploy:prod": "wrangler deploy --env production",
+    "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "wrangler d1 migrations apply cf_boilerplate_local --local",
-    "db:migrate:remote": "wrangler d1 migrations apply cf_boilerplate_prod --env production --remote",
     "types": "wrangler types"
   },
   "engines": {
@@ -19,13 +18,17 @@
     "pnpm": ">=9.0.0"
   },
   "dependencies": {
+    "cors": "^2.8.5",
     "drizzle-orm": "^0.44.0",
-    "hono": "^4.12.0",
+    "express": "^5.2.1",
     "jose": "^5.10.0",
+    "postgres": "^3.4.5",
     "zod": "^3.24.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260529.0",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.6",
     "drizzle-kit": "^0.31.0",
     "typescript": "^5.8.0",
     "wrangler": "^4.0.0"

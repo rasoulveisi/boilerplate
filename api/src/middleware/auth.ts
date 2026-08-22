@@ -1,9 +1,9 @@
-import type { MiddlewareHandler } from 'hono';
+import type { RequestHandler } from 'express';
 import { getAuthKeyConfig, type AuthKeyConfig } from '../auth/keys';
 import { isSessionActive } from '../auth/sessions';
 import { verifyAccessToken, type AccessTokenClaims } from '../auth/tokens';
-import { createDb } from '../db/client';
-import type { WorkerBindings } from '../env';
+import { getDb } from '../db/client';
+import { getWorkerBindings } from '../env';
 
 export interface AuthenticatedUser {
   id: string;
@@ -13,10 +13,12 @@ export interface AuthenticatedUser {
   displayName?: string;
 }
 
-declare module 'hono' {
-  interface ContextVariableMap {
-    user: AuthenticatedUser;
-    authSessionId: string;
+declare global {
+  namespace Express {
+    interface Request {
+      user?: AuthenticatedUser;
+      authSessionId?: string;
+    }
   }
 }
 
@@ -53,25 +55,32 @@ function getBearerToken(authHeader: string | undefined): string | null {
 /**
  * Auth middleware — verifies JWT and validates the session on every protected route.
  */
-export const authMiddleware: MiddlewareHandler<{ Bindings: WorkerBindings }> = async (c, next) => {
-  if (isPublicPath(c.req.path)) {
-    return next();
-  }
+export const authMiddleware: RequestHandler = async (req, res, next) => {
+  try {
+    // Express strips the mount prefix from req.path (mounted at '/api'),
+    // so use originalUrl / url to match against the full public path list.
+    const rawUrl = req.originalUrl || req.url || '';
+    const pathname = rawUrl.split('?')[0] || req.path || '';
+    if (isPublicPath(pathname)) {
+      return next();
+    }
 
   // ── Token extraction ───────────────────────────────────────────────────────
-  const authHeader = c.req.header('Authorization') ?? c.req.header('authorization');
-  const token = getBearerToken(authHeader);
+  const token = getBearerToken(req.headers.authorization);
   if (!token) {
-    return c.json({ error: { code: 'unauthorized', message: 'Missing Authorization header.' } }, 401);
+    return res
+      .status(401)
+      .json({ error: { code: 'unauthorized', message: 'Missing Authorization header.' } });
   }
 
   // ── Auth key config ────────────────────────────────────────────────────────
+  const env = getWorkerBindings();
   let authConfig: AuthKeyConfig;
   try {
-    authConfig = getAuthKeyConfig(c.env);
+    authConfig = getAuthKeyConfig(env);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Auth configuration is invalid.';
-    return c.json({ error: { code: 'internal_error', message: msg } }, 500);
+    return res.status(500).json({ error: { code: 'internal_error', message: msg } });
   }
 
   // ── JWT verification ───────────────────────────────────────────────────────
@@ -79,32 +88,39 @@ export const authMiddleware: MiddlewareHandler<{ Bindings: WorkerBindings }> = a
   try {
     claims = await verifyAccessToken(authConfig, token);
   } catch {
-    return c.json({ error: { code: 'unauthorized', message: 'Invalid or expired access token.' } }, 401);
+    return res
+      .status(401)
+      .json({ error: { code: 'unauthorized', message: 'Invalid or expired access token.' } });
   }
 
   // ── Session liveness check (DB round-trip) ─────────────────────────────────
-  const db = createDb(c.env.DB);
+  const db = getDb();
   let activeSession: boolean;
   try {
     activeSession = await isSessionActive(db, claims.sid, claims.sub);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Auth session validation failed.';
-    return c.json({ error: { code: 'internal_error', message: msg } }, 500);
+    return res.status(500).json({ error: { code: 'internal_error', message: msg } });
   }
 
   if (!activeSession) {
-    return c.json({ error: { code: 'unauthorized', message: 'Session is no longer active.' } }, 401);
+    return res
+      .status(401)
+      .json({ error: { code: 'unauthorized', message: 'Session is no longer active.' } });
   }
 
-  // ── Set context ────────────────────────────────────────────────────────────
+  // ── Set request context ────────────────────────────────────────────────────
   const roles = claims.roles.length > 0 ? claims.roles : ['user'];
-  c.set('user', {
+  req.user = {
     id: claims.sub,
     email: claims.email,
     role: roles.includes('admin') ? 'admin' : 'user',
     roles,
-  });
-  c.set('authSessionId', claims.sid);
+  };
+  req.authSessionId = claims.sid;
 
   return next();
+  } catch (err) {
+    return next(err);
+  }
 };

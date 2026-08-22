@@ -1,38 +1,28 @@
 {
   "name": "cf-boilerplate-web",
-  "version": "0.0.0",
   "private": true,
-  "packageManager": "pnpm@9.15.0",
+  "version": "0.0.0",
+  "type": "module",
   "scripts": {
-    "ng": "ng",
-    "start": "ng serve --port 4200",
-    "build": "ng build",
-    "prebuild": "node scripts/write-runtime-config.mjs",
-    "sync:config": "node scripts/write-runtime-config.mjs",
-    "watch": "ng build --watch --configuration development",
-    "deploy": "pnpm build && wrangler pages deploy",
-    "deploy:prod": "pnpm build && wrangler pages deploy --branch production"
+    "dev": "node scripts/write-runtime-config.mjs && vite",
+    "build": "node scripts/write-runtime-config.mjs && tsc && vite build",
+    "preview": "vite preview",
+    "deploy": "pnpm build && wrangler pages deploy dist --project-name=cf-boilerplate-web",
+    "deploy:prod": "pnpm build && wrangler pages deploy dist --project-name=cf-boilerplate-web --branch=production"
   },
   "dependencies": {
-    "@angular/animations": "^21.2.0",
-    "@angular/common": "^21.2.0",
-    "@angular/compiler": "^21.2.0",
-    "@angular/core": "^21.2.0",
-    "@angular/forms": "^21.2.0",
-    "@angular/platform-browser": "^21.2.0",
-    "@angular/router": "^21.2.0",
-    "rxjs": "~7.8.0",
-    "tslib": "^2.3.0",
-    "zone.js": "^0.16.2"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.2.0"
   },
   "devDependencies": {
-    "@angular/build": "^21.2.0",
-    "@angular/cli": "^21.2.0",
-    "@angular/compiler-cli": "^21.2.0",
-    "@tailwindcss/postcss": "^4.3.0",
-    "postcss": "^8.5.0",
-    "tailwindcss": "^4.3.0",
-    "typescript": "~5.9.0",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.9",
+    "typescript": "~5.7.2",
+    "vite": "^6.2.0",
     "wrangler": "^4.0.0"
   }
 }

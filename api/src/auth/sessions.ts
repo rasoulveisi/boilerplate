@@ -1,5 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm';
-import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../db/schema';
 import {
   authCredentials,
@@ -11,7 +11,7 @@ import {
 import { AuthError } from './errors';
 import { generateRefreshToken, hashToken } from './tokens';
 
-type DbClient = DrizzleD1Database<typeof schema>;
+type DbClient = PostgresJsDatabase<typeof schema>;
 
 export interface SessionContext {
   refreshToken: string;

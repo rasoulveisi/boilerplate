@@ -15,15 +15,15 @@ interface RateLimitBucket {
 const authBuckets = new Map<string, RateLimitBucket>();
 
 /**
- * Returns a Response if the IP has exceeded the limit, null otherwise.
+ * Returns `{ limited: true, retryAfter }` if the IP has exceeded the limit.
  * Call before any DB work in login/register/refresh routes.
  */
 export function checkAuthRateLimit(
-  request: Request,
+  headers: { get(name: string): string | undefined },
   routeKey: string,
 ): { limited: boolean; retryAfter?: number } {
   const now = Date.now();
-  const ip = getClientIp(request);
+  const ip = getClientIp(headers);
   const key = `${routeKey}:${ip}`;
 
   const existing = authBuckets.get(key);
@@ -43,12 +43,12 @@ export function checkAuthRateLimit(
   return { limited: true, retryAfter: Math.ceil((bucket.resetAt - now) / 1000) };
 }
 
-function getClientIp(request: Request): string {
-  const cfIp = request.headers.get('cf-connecting-ip');
+function getClientIp(headers: { get(name: string): string | undefined }): string {
+  const cfIp = headers.get('cf-connecting-ip');
   if (cfIp) return cfIp;
-  const forwarded = request.headers.get('x-forwarded-for');
+  const forwarded = headers.get('x-forwarded-for');
   if (forwarded) return forwarded.split(',')[0]?.trim() || 'unknown';
-  return request.headers.get('x-real-ip')?.trim() || 'unknown';
+  return headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
 function pruneExpiredBuckets(now: number): void {

@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 
 const timestamps = {
   createdAt: text('created_at').notNull(),
@@ -6,7 +6,7 @@ const timestamps = {
 };
 
 // Core user record — created on first login/register
-export const users = sqliteTable(
+export const users = pgTable(
   'users',
   {
     id: text('id').primaryKey(),
@@ -18,7 +18,7 @@ export const users = sqliteTable(
 );
 
 // Email+password credentials (one per user, optional if using OAuth only)
-export const authCredentials = sqliteTable(
+export const authCredentials = pgTable(
   'auth_credentials',
   {
     id: text('id').primaryKey(),
@@ -32,7 +32,7 @@ export const authCredentials = sqliteTable(
 );
 
 // Third-party OAuth accounts (Google, etc.)
-export const authOauthAccounts = sqliteTable(
+export const authOauthAccounts = pgTable(
   'auth_oauth_accounts',
   {
     id: text('id').primaryKey(),
@@ -50,7 +50,7 @@ export const authOauthAccounts = sqliteTable(
 );
 
 // Active refresh-token sessions
-export const authSessions = sqliteTable('auth_sessions', {
+export const authSessions = pgTable('auth_sessions', {
   id: text('id').primaryKey(),
   userId: text('user_id')
     .notNull()
@@ -67,7 +67,7 @@ export const authSessions = sqliteTable('auth_sessions', {
 });
 
 // Audit trail for all refresh token hashes — detects reuse attacks
-export const authRefreshTokenHistory = sqliteTable('auth_refresh_token_history', {
+export const authRefreshTokenHistory = pgTable('auth_refresh_token_history', {
   id: text('id').primaryKey(),
   sessionId: text('session_id')
     .notNull()

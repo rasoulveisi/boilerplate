@@ -1,26 +1,31 @@
-import { Hono } from 'hono';
-import type { WorkerBindings } from '../env';
-import { createDb } from '../db/client';
+import { Router } from 'express';
 import { getUserById } from '../auth/sessions';
+import { getDb } from '../db/client';
 
-export function createMeRoutes() {
-  const app = new Hono<{ Bindings: WorkerBindings }>();
+export function createMeRoutes(): Router {
+  const router = Router();
 
   /** GET /api/v1/me — returns the authenticated user's profile from the DB. */
-  app.get('/me', async (c) => {
-    const authUser = c.get('user');
-    if (!authUser) {
-      return c.json({ error: { code: 'unauthorized', message: 'Not authenticated.' } }, 401);
-    }
+  router.get('/me', async (req, res, next) => {
+    try {
+      const authUser = req.user;
+      if (!authUser) {
+        return res
+          .status(401)
+          .json({ error: { code: 'unauthorized', message: 'Not authenticated.' } });
+      }
 
-    const db = createDb(c.env.DB);
-    const user = await getUserById(db, authUser.id);
-    if (!user) {
-      return c.json({ error: { code: 'not_found', message: 'User not found.' } }, 404);
-    }
+      const db = getDb();
+      const user = await getUserById(db, authUser.id);
+      if (!user) {
+        return res.status(404).json({ error: { code: 'not_found', message: 'User not found.' } });
+      }
 
-    return c.json({ id: user.userId, email: user.email, displayName: user.displayName });
+      return res.json({ id: user.userId, email: user.email, displayName: user.displayName });
+    } catch (err) {
+      return next(err);
+    }
   });
 
-  return app;
+  return router;
 }

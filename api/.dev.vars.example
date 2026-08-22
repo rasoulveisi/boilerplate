@@ -1,6 +1,9 @@
 # Local development secrets — DO NOT COMMIT
 # Copy this file to .dev.vars and fill in your values.
 
+# Neon PostgreSQL connection string (local dev fallback)
+DATABASE_URL=postgresql://
+
 AUTH_JWT_SECRET=change-me-at-least-32-chars-long-secret
 
 # Google OAuth2 credentials (https://console.cloud.google.com/apis/credentials)
