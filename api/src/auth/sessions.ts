@@ -47,11 +47,7 @@ export interface OAuthUserProfile {
   displayName: string | null;
 }
 
-/** Derive role list from email (reserved for future allow-list seeding). */
-function resolveRoles(email: string): string[] {
-  void email;
-  return ['user'];
-}
+const DEFAULT_USER_ROLES = ['user'] as const;
 
 export function toAuthenticatedUser(user: ResolvedUser): {
   id: string;
@@ -76,7 +72,12 @@ export async function getUserById(db: DbClient, userId: string): Promise<Resolve
   const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   const row = rows[0];
   if (!row) return null;
-  return { userId: row.id, email: row.email, roles: resolveRoles(row.email), displayName: row.displayName };
+  return {
+    userId: row.id,
+    email: row.email,
+    roles: [...DEFAULT_USER_ROLES],
+    displayName: row.displayName,
+  };
 }
 
 export async function getUserByEmail(db: DbClient, email: string): Promise<ResolvedUser | null> {
@@ -84,7 +85,12 @@ export async function getUserByEmail(db: DbClient, email: string): Promise<Resol
   const rows = await db.select().from(users).where(eq(users.email, normalized)).limit(1);
   const row = rows[0];
   if (!row) return null;
-  return { userId: row.id, email: row.email, roles: resolveRoles(row.email), displayName: row.displayName };
+  return {
+    userId: row.id,
+    email: row.email,
+    roles: [...DEFAULT_USER_ROLES],
+    displayName: row.displayName,
+  };
 }
 
 export async function getCredentialHashForUser(
@@ -326,7 +332,7 @@ export async function upsertOAuthUser(
   return {
     userId,
     email: profile.email,
-    roles: resolveRoles(profile.email),
+    roles: [...DEFAULT_USER_ROLES],
     displayName: emailUser?.displayName ?? profile.displayName,
   };
 }
@@ -345,7 +351,7 @@ async function recordRefreshTokenHistory(
   });
 }
 
-function isSessionExpired(
+export function isSessionExpired(
   session: { absoluteExpiresAt: string; idleExpiresAt: string },
   now: Date,
 ): boolean {

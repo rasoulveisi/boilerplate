@@ -8,7 +8,6 @@ import {
   createSession,
   getCredentialHashForUser,
   getUserByEmail,
-  isSessionActive,
   revokeSession,
   rotateSession,
   toAuthenticatedUser,
@@ -599,4 +598,12 @@ async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleUserInfo>
   };
 }
 
-export { isSessionActive };
+export { 
+  createOAuthState,
+  verifyOAuthState,
+  isAllowedOrigin,
+  normalizeEmail,
+  constantTimeEqual,
+  base64UrlEncodeStr,
+  base64UrlDecodeStr,
+};
