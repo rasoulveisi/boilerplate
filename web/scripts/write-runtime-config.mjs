@@ -19,7 +19,7 @@ const publicDir = join(__dirname, '..', 'public');
 const outFile = join(publicDir, 'config.js');
 
 const config = {
-  apiBaseUrl: process.env['NG_APP_API_BASE_URL'] ?? 'https://boilerplate.otconnect.ir/api/v1',
+  apiBaseUrl: process.env['NG_APP_API_BASE_URL'] ?? 'https://boilerplate.devbench.ir/api/v1',
   env: process.env['NG_APP_ENV'] ?? 'production',
 };
 

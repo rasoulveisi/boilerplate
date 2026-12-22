@@ -1,5 +1,5 @@
 # Same-origin API proxy to eliminate CORS
-/api/*  https://boilerplate.otconnect.ir/api/:splat  200
+/api/*  https://boilerplate.devbench.ir/api/:splat  200
 
 # SPA fallback — all routes handled by index.html
 /*      /index.html                                     200

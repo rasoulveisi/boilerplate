@@ -12,7 +12,7 @@ declare global {
 export function getRuntimeConfig(): RuntimeConfig {
   return (
     window.__APP_CONFIG__ ?? {
-      apiBaseUrl: 'https://boilerplate.otconnect.ir/api/v1',
+      apiBaseUrl: 'https://boilerplate.devbench.ir/api/v1',
       env: 'production',
     }
   );
