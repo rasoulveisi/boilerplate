@@ -37,7 +37,10 @@ Copy the template and fill in your values:
 
 ```bash
 cp api/.dev.vars.example api/.dev.vars
+cp api/.env.example api/.env
 ```
+
+In `api/.env`, set the same connection string as `DATABASE_URL`. `wrangler dev` needs it for Hyperdrive.
 
 Edit `api/.dev.vars`:
 ```env

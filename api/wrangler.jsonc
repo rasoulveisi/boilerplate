@@ -14,11 +14,11 @@
 
   // Neon PostgreSQL via Hyperdrive (create with:
   // npx wrangler hyperdrive create db-pool --connection-string="<DATABASE_URL>")
+  // `wrangler dev` reads the local connection string from the ignored api/.env, see .env.example.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "67854ac34bc545838d69dc3927886a0f",
-      "localConnectionString": "postgresql://neondb_owner:npg_F8whouXVPbO0@ep-proud-union-ax4svkys.c-4.us-east-2.aws.neon.tech/neondb?sslmode=require"
+      "id": "67854ac34bc545838d69dc3927886a0f"
     }
   ],
 
