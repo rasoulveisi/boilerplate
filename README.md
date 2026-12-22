@@ -55,7 +55,7 @@ GOOGLE_OAUTH_REDIRECT_URI=http://localhost:4200/auth/callback/google
 > When creating your OAuth 2.0 Client ID in the [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure these settings:
 > - **Application type**: Web application
 > - **Authorized JavaScript origins**: `http://localhost:4200`, `https://cf-boilerplate-web-cl5.pages.dev`
-> - **Authorized redirect URIs**: `https://boilerplate.otconnect.ir/api/v1/auth/google/callback`, `http://localhost:4200/auth/callback/google`
+> - **Authorized redirect URIs**: `https://boilerplate.devbench.ir/api/v1/auth/google/callback`, `http://localhost:4200/auth/callback/google`
 
 ---
 
